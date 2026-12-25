@@ -1,8 +1,8 @@
-# 🚉 RailPulse Cloud — Azure Challenge
+# 🚉 RailPulse Cloud: Azure Challenge
 
 I built an automated cloud-native ETL pipeline that pulls real-time liveboard data from the SNCB/NMBS GTFS-Realtime feed, processes it in an Azure Function (serverless), and writes normalized results into an Azure SQL Database for downstream BI/dashboard use.
 
-> **Note:** this project builds on the local SQLite/Streamlit RailPulse pipeline I put together in the previous sprint (see repo railpulse_sql_analysis), but it's a separate deliverable — I ported the ingestion logic to a cloud-native, Azure-hosted architecture (Azure Function → Azure SQL) instead of a local SQLite file.
+> **Note:** this project builds on the local SQLite/Streamlit RailPulse pipeline I put together in the previous sprint (see repo railpulse_sql_analysis), but it's a separate deliverable: I ported the ingestion logic to a cloud-native, Azure-hosted architecture (Azure Function → Azure SQL) instead of a local SQLite file.
 
 ---
 
@@ -17,7 +17,7 @@ I built an automated cloud-native ETL pipeline that pulls real-time liveboard da
 - [Environment & security](#environment--security)
 - [Bugs encountered & fixes](#bugs-encountered--fixes)
 - [Cost-control configuration](#cost-control-configuration-azure-for-students-100-credit)
-- [Verification — actual results from Azure Portal](#verification--actual-results-from-azure-portal)
+- [Verification: actual results from Azure Portal](#verification-actual-results-from-azure-portal)
 - [Conclusion](#conclusion)
 
 ---
@@ -41,10 +41,10 @@ railpulse-challenge-azure/
 ├── .gitignore
 ├── function_app.py                  # Azure Function App: HTTP + Timer triggers, serves the dashboard too
 ├── host.json                        # Azure Functions host configuration
-├── index.html                       # GitHub Pages entry page — embeds the Function App's /api/dashboard in an iframe
+├── index.html                       # GitHub Pages entry page: embeds the Function App's /api/dashboard in an iframe
 ├── local.settings.json              # local-only env vars (gitignored!)
 ├── requirements.txt
-└── station_stats_dashboard.html     # dashboard page — reads live data straight from the deployed Function App
+└── station_stats_dashboard.html     # dashboard page: reads live data straight from the deployed Function App
 ```
 
 I include `data/` in Git so that `stops.txt` is version-controlled and readily available (lightweight). If you clone this repo, the SNCB/NMBS GTFS static feed is already present at `data/stops.txt`, ready for running `scripts/load_stations.py`.
@@ -76,15 +76,15 @@ scripts/load_stations.py                   Azure Function App
 
 Defined in `sql/schema.sql`. The three tables are guarded by `IF NOT EXISTS`, so re-running the script never drops or recreates them; the `CREATE INDEX` statement is not guarded, so a re-run reports that the index already exists.
 
-- **`stations`** — static reference data from `stops.txt` (`station_id` PK). `wheelchair_boarding` is nullable and empty values stay `NULL` rather than `0`, preserving "no information" vs. "not accessible".
-- **`vehicles`** — one row per GTFS-RT `tripId` (PK). `vehicle_type`/`direction` are updated via `COALESCE(NULLIF(...))` on every pull so a blank `direction` (or a `'NA'` `vehicle_type`) never overwrites a known one.
-- **`liveboard_records`** — the real-time history table. FKs to both `stations` and `vehicles`. `platform` is a placeholder (empty) — the trip-update feed doesn't expose it. `UQ_liveboard_dedup` on `(station_id, vehicle_id, scheduled_time, pulled_at)` is why each 15-minute pull inserts new rows instead of overwriting.
+- **`stations`**: static reference data from `stops.txt` (`station_id` PK). `wheelchair_boarding` is nullable and empty values stay `NULL` rather than `0`, preserving "no information" vs. "not accessible".
+- **`vehicles`**: one row per GTFS-RT `tripId` (PK). `vehicle_type`/`direction` are updated via `COALESCE(NULLIF(...))` on every pull so a blank `direction` (or a `'NA'` `vehicle_type`) never overwrites a known one.
+- **`liveboard_records`**: the real-time history table. FKs to both `stations` and `vehicles`. `platform` is a placeholder (empty): the trip-update feed doesn't expose it. `UQ_liveboard_dedup` on `(station_id, vehicle_id, scheduled_time, pulled_at)` is why each 15-minute pull inserts new rows instead of overwriting.
 
 **Constraints & indexes**
 - `UQ_liveboard_dedup`: `UNIQUE (station_id, vehicle_id, scheduled_time, pulled_at)`
 - `IX_liveboard_station_time`: index on `(station_id, scheduled_time)` to speed up per-station time-range queries for the dashboard.
 
-**Design choice — why I made `pulled_at` part of the unique key:** I wanted each 15-minute pull to insert *new* rows rather than overwrite the previous state. `liveboard_records` accumulates a full history of delay observations over time — I need that history for the dashboard, not just the latest snapshot. 
+**Why I made `pulled_at` part of the unique key:** I wanted each 15-minute pull to insert *new* rows rather than overwrite the previous state. `liveboard_records` accumulates a full history of delay observations over time: I need that history for the dashboard, not just the latest snapshot. 
 
 ---
 
@@ -100,7 +100,7 @@ python scripts/load_stations.py data/stops.txt
 `fetch_gtfs_rt_feed()` pulls the SNCB GTFS-Realtime **trip-update** feed. For each `tripUpdate`, I upsert the vehicle into `vehicles`, check each stop's normalized `stopId` against the known stations, then extract the departure time and delay (falling back to arrival when there is no departure), skip any `(station, trip, scheduled_time)` already seen in the same pull, and insert into `liveboard_records`. 
 
 **3. Serving the dashboard from the same app (`dashboard_http`)**
-I added a `/api/dashboard` route that reads `station_stats_dashboard.html` off disk and returns it directly as `text/html` — a convenient way to view it without hosting the file anywhere else.
+I added a `/api/dashboard` route that reads `station_stats_dashboard.html` off disk and returns it directly as `text/html`, a convenient way to view it without hosting the file anywhere else.
 
 ---
 
@@ -108,13 +108,13 @@ I added a `/api/dashboard` route that reads `station_stats_dashboard.html` off d
 
 | Trigger | Route | Behavior |
 |---|---|---|
-| HTTP (function key) | `POST /api/fetch-liveboard?code=<function key>` | Runs one ingestion pass on demand, returns `OK — N liveboard records ingested from GTFS-RT feed.` — N counts rows actually written, duplicates excluded. The key is in the portal under the function's **Function Keys**; the timer below needs none. |
+| HTTP (function key) | `POST /api/fetch-liveboard?code=<function key>` | Runs one ingestion pass on demand, returns `OK — N liveboard records ingested from GTFS-RT feed.`; N counts rows actually written, duplicates excluded. The key is in the portal under the function's **Function Keys**; the timer below needs none. |
 | HTTP (anonymous) | `GET /api/station-stats` | Returns the top-5 most active stations as JSON. |
 | HTTP (anonymous) | `GET /api/network-leaderboard` | Returns on-time % (and average delay) for five major hubs: Bruxelles-Central, Anvers-Central, Gand-Saint-Pierre, Charleroi-Central, Liège-Guillemins. |
 | HTTP (anonymous) | `GET /api/dashboard` | Serves `station_stats_dashboard.html` directly from the Function App. |
 | Timer | `0 */15 * * * *` | Runs the ingestion pass automatically every 15 minutes. |
 
-`station_stats_dashboard.html` calls the API via its **absolute** Azure URL, so it works identically no matter where it's opened from — both charts poll live every 30 seconds.
+`station_stats_dashboard.html` calls the API via its **absolute** Azure URL, so it works identically no matter where it's opened from: both charts poll live every 30 seconds.
 
 - 🌐 **GitHub Pages (Live Demo):** [https://siegried81.github.io/railpulse-challenge-azure](https://siegried81.github.io/railpulse-challenge-azure)
 - ⚡ **Azure Function (API Dashboard):** [https://railpulse-liveboard-func-flex311.azurewebsites.net/api/dashboard](https://railpulse-liveboard-func-flex311.azurewebsites.net/api/dashboard)
@@ -124,13 +124,13 @@ I added a `/api/dashboard` route that reads `station_stats_dashboard.html` off d
 
 ## Screenshots
 
-Both charts below update live every 30 seconds on the actual dashboard — these are just point-in-time captures for the README.
+Both charts below update live every 30 seconds on the actual dashboard; these are just point-in-time captures for the README.
 
 **Top 5 Most Active Stations** (`/api/station-stats`)
 
 ![Top 5 Most Active Stations](images/Top_5_Most_Active_Stations.png)
 
-**Major Hubs Leaderboard — on-time %** (`/api/network-leaderboard`)
+**Major Hubs Leaderboard: on-time %** (`/api/network-leaderboard`)
 
 ![Major Hubs Leaderboard](images/Major_Hubs_Leaderboard.png)
 
@@ -138,7 +138,7 @@ Both charts below update live every 30 seconds on the actual dashboard — these
 
 ## Environment & security
 
-- I read `SQL_CONNECTION_STRING` via `os.environ` — I never hardcode it, in either `function_app.py` or `scripts/load_stations.py`. I configure it in the Function App's **Application Settings** (portal) / `local.settings.json` (gitignored) / a local PowerShell `$env:` variable when I run the loader script.
+- I read `SQL_CONNECTION_STRING` via `os.environ`: I never hardcode it, in either `function_app.py` or `scripts/load_stations.py`. I configure it in the Function App's **Application Settings** (portal) / `local.settings.json` (gitignored) / a local PowerShell `$env:` variable when I run the loader script.
 - Azure SQL firewall: I allowed my local machine's IP and enabled **"Allow Azure services and resources to access this server"** so the Function App can reach the DB.
 - The three read routes are `AuthLevel.ANONYMOUS` with `Access-Control-Allow-Origin: *`, which is what a public dashboard needs. The one route that **writes** (`fetch-liveboard`) requires the function key and accepts POST only: an anonymous GET that triggers a feed pull and inserts into Azure SQL is paid work anyone, including a link crawler, could start. Error responses carry a short reference instead of the driver's message; the full exception stays in the Function App logs under that reference.
 - A duplicate stop time within a pull is skipped by the INSERT itself (`WHERE NOT EXISTS` on the dedup key), never by `rollback()`: a rollback on the shared connection would undo every row the pull had already inserted, while the counter kept going. `tests/test_function_app.py` pins both, without Azure or an ODBC driver.
@@ -174,35 +174,35 @@ A few issues came up while building this and are worth documenting rather than g
 
 ---
 
-## Verification — actual results from Azure Portal
+## Verification: actual results from Azure Portal
 
 **Resources provisioned** (Resource Group `railpulse-challenge`): SQL server `serv-railpulse`, SQL database `db-railpulse`, Function App `railpulse-liveboard-func` (Flex Consumption plan `ASP-railpulsechallenge-a88e`), Storage account `railpulsechallenge97d6`, and Application Insights `railpulse-liveboard-func`.
 
 ![Azure resources](images/portal_resources.png)
 
-**Functions deployed** — all 5 triggers (HTTP + Timer) showing up correctly in the Function App:
+**Functions deployed**: all 5 triggers (HTTP + Timer) showing up correctly in the Function App:
 
 ![Deployed Functions list](images/portal_functions_list.png)
 
-**Live ingestion endpoint check** — hitting `/api/fetch-liveboard` directly in the browser (taken when the route was still anonymous and accepted GET; it now needs `POST` with the function key):
+**Live ingestion endpoint check**: hitting `/api/fetch-liveboard` directly in the browser (taken when the route was still anonymous and accepted GET; it now needs `POST` with the function key):
 
 ![Fetch-liveboard endpoint response](images/api_fetch_liveboard.png)
 
 → `OK — 613 liveboard records ingested from GTFS-RT feed.`, confirming the ingestion pipeline runs end-to-end on the deployed Function App, not just locally.
 
-**SQL query checks** — run directly in the Azure SQL Query Editor:
+**SQL query checks**: run directly in the Azure SQL Query Editor:
 
 ```sql
 SELECT COUNT(*) FROM stations;
 ```
-→ **1,856 stations** loaded from the full GTFS static `stops.txt` — confirms the pipeline covers the entire SNCB network, not just a handful of hubs.
+→ **1,856 stations** loaded from the full GTFS static `stops.txt`, which confirms the pipeline covers the entire SNCB network, not just a handful of hubs.
 
 ![Station count query result](images/portal_count_stations.png)
 
 ```sql
 SELECT TOP 5 * FROM liveboard_records ORDER BY pulled_at DESC;
 ```
-→ Rows accumulating steadily, with delays ranging across different stations and pull timestamps — confirming the timer trigger runs automatically every 15 minutes and history accumulates correctly.
+→ Rows accumulating steadily, with delays ranging across different stations and pull timestamps, confirming the timer trigger runs automatically every 15 minutes and history accumulates correctly.
 
 ```sql
 SELECT COUNT(*) FROM [dbo].[liveboard_records] WHERE [delay_seconds] > 120;
